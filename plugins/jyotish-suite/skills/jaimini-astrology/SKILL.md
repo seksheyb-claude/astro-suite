@@ -19,12 +19,13 @@ description: >
 |-------|------|-------|-------|
 | P1 | Chart collection (parse user input → internal JSON) | Main convo | Opus |
 | P2 | Chart verification display + `Confirmed` gate | Main convo | Opus |
-| P3 | Baseline compute (Karakas, Swamsha, Arudhas, Argala, Chara Dasha, flags) | **Python sidecar** | none |
+| P3 | Baseline compute + full per-varga analysis matrix (Karakas, Swamsha, Arudhas with all 8 Argala blocks, Chara Dasha, flags, aspect matrix per varga, per-Karaka facts, Karakamsha houses, AK dignity score) | **Python sidecar `baseline.py`** | none |
 | P3' | Render baseline tables from JSON | Main convo | Opus |
 | P4 | Question intake + classification | Main convo | Opus |
-| P5 | Per-vargas analysis (D1, D9, reverse-Q if binary) | **3× parallel Opus subagents** | Opus |
+| P4.5 | Dasha activation analysis for primary Karaka + primary Arudha (current MD/AD + upcoming periods scored) | **Python sidecar `activation.py`** | none |
+| P5 | Per-vargas analysis (D1, D9, reverse-Q if binary) — agents read matrices, emit signatures | **3× parallel Opus subagents** | Opus |
 | P5-COMP | Composite synthesis (priority-ordered) | Main convo | Opus |
-| P6 | Dasha timing forecast | Main convo | Opus |
+| P6 | Dasha timing forecast — reads activation JSON directly | Main convo | Opus |
 
 **Reference files** — loaded only by the subagent that needs each one:
 
@@ -134,7 +135,9 @@ Once confirmed, write the chart JSON to a temp file and invoke the sidecar:
 python3 plugins/jyotish-suite/skills/jaimini-astrology/scripts/baseline.py < /tmp/jaimini_chart.json
 ```
 
-The sidecar returns a single JSON object with:
+The sidecar returns a single JSON object with both **display-layer baseline** fields and **analysis matrices** that Phase 5 subagents read directly (so they spend zero tokens on chart geometry):
+
+**Display-layer (used to render the baseline table in P3'):**
 
 - `chara_karakas` — 7-rank list with planet, sign, degree, D9 sign, degree flags per Karaka
 - `close_degree_karakas` — pairs within 1° (shared Karaka qualities)
@@ -143,10 +146,22 @@ The sidecar returns a single JSON object with:
 - `swamsha` — `{ak_planet, computed_from_d1, provided_in_d9, discrepancy, sign}`
 - `karakamsha_lagna`
 - `arudha_padas` — AL, UL, A2, A3, A6, A7, A10, A11 with full derivation (house lord, stride, exception flag)
-- `argala` — for AL and Swamsha: 2nd/4th/11th/5th positions with planets and Virodha comparison; `net` ∈ {effective, obstructed_by_virodha, cancelled_equal, no_argala_position_empty, neutral_both_empty}
+- `argala` — for AL and Swamsha (legacy convenience): 2nd/4th/11th/5th with planets and Virodha; `net` ∈ {effective, obstructed_by_virodha, cancelled_equal, no_argala_position_empty, neutral_both_empty}
 - `chara_dasha` — starting rasi, direction, sign-years map, full sequence with dates, antardashas, current Mahadasha + Antardasha
 - `planet_flags` — Sandhi / Gandanta / Mrityu Bhaga / Pushkara / Vargottama / Exalted / Debilitated / Own per planet
-- `d9_chart` — used if not provided
+- `d1_chart`, `d9_chart` — both vargas, the latter computed if not provided
+
+**Analysis matrices (consumed by P5 subagents and P6 main convo — agents must NOT recompute these):**
+
+- `d1_analysis` and `d9_analysis` (parallel structure):
+  - `aspect_matrix` — for each of the 12 signs: `{sign_type, occupants, occupant_karakas, aspects_to, aspected_by, mutual_with}`
+  - `per_karaka` — for each of the 7 Karakas: `{karaka, planet, sign, sign_type, house_from_lagna, dignity (exalted|debilitated|own|friend|neutral|enemy), cooccupants with dominant flag, aspects_to, aspected_by, mutual_with, third_from_karaka (effort), sixth_from_karaka (obstacles)}`
+  - `per_arudha` — for **all 8 Arudhas**: `{sign, planets_in_this_varga, occupant_karakas, aspects_to, aspected_by, aspecting_signs_with_planets+quality+karakas_present, argala (full 4-position block, D1 only)}`
+  - `karakamsha_houses` — `{karakamsha_lagna, planets_in_karakamsha, notable_houses_from_karakamsha [houses 1/2/5/7/9/10 with sign+planets+karakas], aspecting_signs with contains_AK/contains_AmK flags}`
+- `d9_analysis.swamsha_facts` — `{swamsha_sign, planets_in_swamsha_d9, aspecting_signs, ak_d9_sign, ak_aspects_swamsha_d9}`
+- `ak_dignity` — algorithmic AK net-strength block: `{ak_d1_sign, ak_d1_dignity, ak_d9_sign, ak_d9_dignity, ak_planetary_war_defeated, ak_degree_flags, weak_signal_count, strong_signal_count, algorithmic_net_strength: weak|moderate|strong}` (LLM may refine but baseline is rule-based)
+
+**Subagents read fields like `baseline.d1_analysis.per_karaka[i].mutual_with` directly — they never re-derive Jaimini Drishti, cooccupants, dignity, or Argala from raw chart data.**
 
 **Render the baseline display from this JSON** (do not recompute anything):
 
@@ -253,6 +268,36 @@ State classification in one line:
 
 ---
 
+## PHASE 4.5 — Dasha Activation Sidecar (Python)
+
+Once the question is classified, pipe the baseline JSON + classification into `activation.py`:
+
+```bash
+python3 plugins/jyotish-suite/skills/jaimini-astrology/scripts/activation.py < /tmp/jaimini_activation_input.json
+```
+
+Input shape:
+
+```json
+{
+  "baseline": <full output of baseline.py>,
+  "primary_karaka": "AmK",
+  "primary_arudha": "A10",
+  "today": "YYYY-MM-DD",        // optional; defaults to system date
+  "upcoming_periods": 4          // optional; how many future MDs to score
+}
+```
+
+Output: deterministic activation scoring for current Mahadasha + current Antardasha + upcoming N Mahadashas + remaining Antardashas of the current MD:
+
+- For each period: `{rasi, planets_in_rasi, contains_primary_karaka_planet, is_primary_karaka_sign, aspects_primary_karaka_sign, is_primary_arudha_sign, aspects_primary_arudha_sign, argala (full 4-position block on the Dasha Rasi), activation_score (0-5)}`
+- `most_favourable_upcoming_md` — highest-scoring future Mahadasha
+- `most_favourable_upcoming_ad` — highest-scoring near-term Antardasha (often more actionable than the MD pick)
+
+**Hold this JSON in scratchpad. P5 subagents and P6 timing forecast both read from it. Do NOT re-derive Dasha activation in the LLM.**
+
+---
+
 ## PHASE 5 — Parallel Analysis Dispatch
 
 After classification, dispatch **2 or 3 subagents in a single message** (multiple Agent tool calls in parallel):
@@ -265,8 +310,8 @@ After classification, dispatch **2 or 3 subagents in a single message** (multipl
 
 Each subagent prompt MUST contain:
 
-1. The **full baseline JSON** from Phase 3 (verbatim — they do not recompute)
-2. **Both** confirmed chart vargas (D1 + D9) — every agent needs both, because Step D (Swamsha) reads D9 occupants and Step F (AK dignity) reads dignity in both vargas
+1. The **full baseline JSON** from Phase 3 (verbatim — already contains both vargas, both analysis matrices, AK dignity block, all 8 Arudhas with Argala, Karakamsha houses, etc.)
+2. The **activation JSON** from Phase 4.5 (verbatim — Dasha activation per period, with `most_favourable_upcoming_md` and `most_favourable_upcoming_ad`)
 3. The **question** + classification (primary Karaka + Arudha)
 4. The **primary varga lens** for this agent (`D1` for B1, `D9` for B2, `D1+D9-reversed` for B3)
 5. For B3 only: the **reversed question text** (generated by the main agent — e.g. "Will I get married this year?" → "Will I NOT get married this year?")
@@ -281,8 +326,20 @@ Each subagent prompt MUST contain:
 CONDUCT RULES — apply throughout:
 1. Jaimini Drishti ONLY — sign aspects, no orbs. Never apply Parashari degree-based
    aspects (Jupiter's 5/9, Mars's 4/8, Saturn's 3/10) inside any analysis step.
-2. The baseline JSON is authoritative — do NOT recompute Karakas, Arudhas, Swamsha,
-   Argala, or Dasha. Read values from the JSON.
+2. The baseline JSON and activation JSON are AUTHORITATIVE. Do NOT recompute:
+   - Karaka rankings, Arudhas, Swamsha, Karakamsha — in baseline.chara_karakas,
+     baseline.arudha_padas, baseline.swamsha, baseline.karakamsha_lagna
+   - Jaimini Drishti aspects — in baseline.{d1,d9}_analysis.aspect_matrix and
+     per_karaka[*].aspects_to / aspected_by / mutual_with
+   - Per-Karaka sign, sign_type, house_from_lagna, dignity, cooccupants, 3rd/6th
+     from Karaka — all in baseline.{d1,d9}_analysis.per_karaka
+   - Argala on any of the 8 Arudhas — in baseline.d1_analysis.per_arudha[X].argala
+   - Karakamsha houses 1/2/5/7/9/10 — in baseline.{d1,d9}_analysis.karakamsha_houses
+   - Swamsha occupants and AK-aspects-Swamsha — in baseline.d9_analysis.swamsha_facts
+   - AK D1/D9 dignity + algorithmic net strength — in baseline.ak_dignity
+   - Dasha activation per period — in activation.mahadasha_activation /
+     antardasha_activation / most_favourable_*
+   Your job is INTERPRETATION on top of these precomputed structures.
 3. Read Bhava AND Arudha both — note divergence when they conflict.
 4. Cite degrees when making claims about Karaka strength / flags.
 5. Apply degree flags from `planet_flags` (Pushkara, Mrityu Bhaga, Gandanta, Sandhi,
@@ -295,8 +352,8 @@ CONDUCT RULES — apply throughout:
 
 LOAD on entry:
 - `references/methodology.md` — full Steps A–F framework
-- `references/jaimini-drishti.md` — sign aspect tables
-- `references/argala.md` — only if Argala on activated signs is needed beyond baseline
+- `references/jaimini-drishti.md` — sign aspect tables (cross-check the matrix only)
+- `references/argala.md` — only for interpreting quality of pre-computed Argala net effects
 - `references/degree-flags.md` — only if planet_flags require interpretation
 ```
 
@@ -420,12 +477,12 @@ Once all subagents return, synthesise in the main convo. Apply the priority orde
 
 | Priority | Factor | Source |
 |----------|--------|--------|
-| 1 | Chara Dasha activation — does current MD/AD activate primary Karaka or Arudha? | baseline JSON + B1/B2 |
-| 2 | AK + Swamsha — soul-level permission | B1 step_f + B2 step_d |
-| 3 | Primary Arudha strength | B1/B2 step_b |
-| 4 | Argala on primary sign | baseline JSON + B1/B2 |
-| 5 | Jaimini Drishti on primary Bhava + Arudha | B1/B2 step_a + step_b |
-| 6 | D9 Karaka confirmation — soul-contract sanction | B2 |
+| 1 | Chara Dasha activation — does current MD/AD activate primary Karaka or Arudha? | **activation JSON** (`mahadasha_activation`, `antardasha_activation`) + B1/B2 interpretation |
+| 2 | AK + Swamsha — soul-level permission | **baseline.ak_dignity** + B1 step_f + B2 step_d |
+| 3 | Primary Arudha strength | **baseline.d1_analysis.per_arudha[primary]** + B1/B2 step_b |
+| 4 | Argala on primary sign | **baseline.d1_analysis.per_arudha[primary].argala** + B1/B2 |
+| 5 | Jaimini Drishti on primary Bhava + Arudha | **baseline.{d1,d9}_analysis.aspect_matrix** + B1/B2 step_a + step_b |
+| 6 | D9 Karaka confirmation — soul-contract sanction | **baseline.d9_analysis.per_karaka** + B2 |
 | 7 | Bhava vs Arudha divergence — real vs perceived | both |
 
 Compose the reading with:
@@ -452,12 +509,17 @@ When B3 is in the bundle, this comparison happens here in the main convo, not in
 
 ## PHASE 6 — Dasha Timing Forecast *(main convo, Opus)*
 
-Apply current and upcoming Chara Dasha periods from the baseline JSON:
+Read directly from the **activation JSON** (Phase 4.5 output). Do NOT recompute activation flags.
 
-- Current Mahadasha — what does it activate for the question?
-- Current Antardasha — how does it modify?
-- Next 2–3 Dasha shifts — improvement or reduction of prospects?
-- Most favourable upcoming Rasi period — which Karakas/Arudhas it activates and why
+For the final timing block:
+
+- **Current Mahadasha** — quote `mahadasha_activation[0]` (label `current_mahadasha`): score, which of the 5 flags fired, and the Argala status on that Rasi. Interpret what it activates for the question.
+- **Current Antardasha** — quote `antardasha_activation[0]` (label `current_antardasha`): same fields. Interpret modification.
+- **Next 2–3 Dasha shifts** — quote `mahadasha_activation[1..3]` (upcoming MDs): score trend + flag profile.
+- **Most favourable upcoming Mahadasha** — `most_favourable_upcoming_md`. State date and which Karaka/Arudha it activates.
+- **Most favourable near-term Antardasha** — `most_favourable_upcoming_ad`. **This is often the more actionable forecast** — it identifies the next strong activation window within the current MD, typically months to a few years away.
+
+Note: a high MD score that is decades away is structurally significant but not practically actionable for most user questions. Always pair the MD pick with the AD pick.
 
 ---
 
@@ -465,14 +527,14 @@ Apply current and upcoming Chara Dasha periods from the baseline JSON:
 
 1. Phase 2 confirmation is a hard gate — never skip.
 2. Phase 4 question intake is a hard gate — never skip.
-3. Phase 3 runs the Python sidecar — do NOT recompute Karakas/Arudhas/Dasha in the LLM.
+3. Phase 3 runs `baseline.py` and Phase 4.5 runs `activation.py`. Do NOT recompute anything those scripts emit (Karakas, Arudhas, Argala on any of the 8 Arudhas, Dasha sequence, AD/MD activation, Jaimini Drishti, dignity, Karakamsha houses, AK net-strength score).
 4. Phase 5 dispatches 2–3 agents in parallel in one message. Do not run them sequentially.
 5. Composite synthesis stays in main convo — never delegate.
 6. If the user provides an incomplete chart (no Rahu/Ketu, no D9, no birth date):
    - Missing D9 → sidecar computes Navamsa from D1; cross-check flag noted
-   - Missing birth date → Chara Dasha sequence returns without dates; baseline still works
+   - Missing birth date → Chara Dasha sequence returns without dates; activation script returns scored sequence in birth-order (no current MD/AD); main convo states timing is uncalibrated
    - Missing Rahu/Ketu → Argala/Arudha computations affecting those signs will be silent
-7. If sidecar errors, surface the JSON `error` field to the user and ask for the missing data.
+7. If a sidecar errors (exit 2), surface the JSON `error` field to the user and ask for the missing data.
 8. Tone: analytical, structured, formal Jaimini terminology throughout. Define terms on first use. No fatalism, no sensationalism.
 9. Cross-check recommendation — Jagannatha Hora (free, supports Jaimini Chara Dasha).
 

@@ -70,6 +70,39 @@ PUSHKARA_BHAGA = {
 }
 
 # Navamsa table: degree_range -> {sign: navamsa_sign}; row index 0..8 corresponds to padas 1..9
+# Jaimini Drishti — per references/jaimini-drishti.md. Each sign's outgoing aspects.
+# Includes the 4 one-way exceptions (Taurus→Aries, Leo→Cancer, Scorpio→Libra, Aquarius→Capricorn).
+JAIMINI_ASPECTS_FROM = {
+    "Aries":       ["Leo","Scorpio","Aquarius"],
+    "Taurus":      ["Aries","Libra","Capricorn"],
+    "Gemini":      ["Virgo","Sagittarius","Pisces"],
+    "Cancer":      ["Taurus","Scorpio","Aquarius"],
+    "Leo":         ["Aries","Cancer","Capricorn"],
+    "Virgo":       ["Gemini","Sagittarius","Pisces"],
+    "Libra":       ["Taurus","Leo","Aquarius"],
+    "Scorpio":     ["Aries","Cancer","Libra"],
+    "Sagittarius": ["Gemini","Virgo","Pisces"],
+    "Capricorn":   ["Taurus","Leo","Scorpio"],
+    "Aquarius":    ["Cancer","Libra","Capricorn"],
+    "Pisces":      ["Gemini","Virgo","Sagittarius"],
+}
+
+# Naisargika Mitra Chakra (natural friendship) — BPHS standard.
+NATURAL_FRIENDS = {
+    "Sun":     {"friend": {"Moon","Mars","Jupiter"}, "neutral": {"Mercury"}, "enemy": {"Venus","Saturn"}},
+    "Moon":    {"friend": {"Sun","Mercury"}, "neutral": {"Mars","Jupiter","Venus","Saturn"}, "enemy": set()},
+    "Mars":    {"friend": {"Sun","Moon","Jupiter"}, "neutral": {"Venus","Saturn"}, "enemy": {"Mercury"}},
+    "Mercury": {"friend": {"Sun","Venus"}, "neutral": {"Mars","Jupiter","Saturn"}, "enemy": {"Moon"}},
+    "Jupiter": {"friend": {"Sun","Moon","Mars"}, "neutral": {"Saturn"}, "enemy": {"Mercury","Venus"}},
+    "Venus":   {"friend": {"Mercury","Saturn"}, "neutral": {"Mars","Jupiter"}, "enemy": {"Sun","Moon"}},
+    "Saturn":  {"friend": {"Mercury","Venus"}, "neutral": {"Jupiter"}, "enemy": {"Sun","Moon","Mars"}},
+}
+
+EXALT = {"Sun":"Aries","Moon":"Taurus","Mars":"Capricorn","Mercury":"Virgo","Jupiter":"Cancer","Venus":"Pisces","Saturn":"Libra"}
+DEBIL = {"Sun":"Libra","Moon":"Scorpio","Mars":"Cancer","Mercury":"Pisces","Jupiter":"Capricorn","Venus":"Virgo","Saturn":"Aries"}
+OWN_SIGNS = {"Sun":["Leo"],"Moon":["Cancer"],"Mars":["Aries","Scorpio"],"Mercury":["Gemini","Virgo"],
+             "Jupiter":["Sagittarius","Pisces"],"Venus":["Taurus","Libra"],"Saturn":["Capricorn","Aquarius"]}
+
 NAVAMSA_TABLE = [
     ["Aries","Capricorn","Libra","Cancer","Aries","Capricorn","Libra","Cancer","Aries","Capricorn","Libra","Cancer"],
     ["Taurus","Aquarius","Scorpio","Leo","Taurus","Aquarius","Scorpio","Leo","Taurus","Aquarius","Scorpio","Leo"],
@@ -415,6 +448,15 @@ def chara_dasha_sequence(d1, years_map, periods=12, birth_date=None):
 
 
 def chara_antardasha(mahadasha_entry, years_map, direction, today=None):
+    """Antardasha sequence within a Mahadasha.
+
+    Per KN Rao convention: AD years are proportional to the sign's own Dasha years,
+    scaled so all 12 ADs sum exactly to the Mahadasha duration:
+        AD_years = (AD_sign_years / sum_of_all_sign_years) * MD_years
+
+    Note: methodology.md states "(AD sign years ÷ 12) × MD years" which would only
+    sum to MD years if total sign years = 144 (rarely the case). We use the
+    proportional rule because it produces ADs that actually fit inside the MD."""
     rasi = mahadasha_entry["rasi"]
     md_years = mahadasha_entry["years"]
     md_start = mahadasha_entry.get("start")
@@ -423,10 +465,12 @@ def chara_antardasha(mahadasha_entry, years_map, direction, today=None):
     cursor = sign_idx(rasi)
     md_start_date = date.fromisoformat(md_start)
     ad_start = md_start_date
+    total_sign_years = sum(years_map[s]["years"] for s in SIGNS)
+    if total_sign_years <= 0: return None
     sub_seq = []
     for i in range(12):
         s = SIGNS[(cursor + i*step) % 12]
-        ad_years = (years_map[s]["years"] / 12.0) * md_years
+        ad_years = (years_map[s]["years"] / total_sign_years) * md_years
         ad_end = add_years(ad_start, ad_years)
         sub_seq.append({"rasi": s, "years": round(ad_years, 4),
                         "start": ad_start.isoformat(), "end": ad_end.isoformat()})
@@ -490,6 +534,257 @@ def degree_flags_for(planet, sign, degree, d9_sign):
     if DEBIL.get(planet) == sign: flags.append({"flag":"Debilitated","tag":"Db"})
     if sign in OWN.get(planet, []): flags.append({"flag":"Own Sign","tag":"Own"})
     return flags
+
+
+# ============================================================
+# Analysis matrix helpers — deterministic precomputation that
+# Phase 5 subagents would otherwise re-derive in LLM tokens.
+# ============================================================
+
+def jaimini_aspects_from(sign):
+    return list(JAIMINI_ASPECTS_FROM[sign])
+
+def jaimini_aspects_to(sign):
+    return [s for s, lst in JAIMINI_ASPECTS_FROM.items() if sign in lst]
+
+def jaimini_mutual_with(sign):
+    fr = set(JAIMINI_ASPECTS_FROM[sign])
+    to = set(jaimini_aspects_to(sign))
+    return sorted(fr & to)
+
+
+def naisargika_dignity(planet, sign):
+    """Returns: exalted | debilitated | own | friend | neutral | enemy | n/a."""
+    if planet not in NATURAL_FRIENDS:
+        return "n/a"
+    if EXALT.get(planet) == sign: return "exalted"
+    if DEBIL.get(planet) == sign: return "debilitated"
+    if sign in OWN_SIGNS.get(planet, []): return "own"
+    lord = SIGN_LORDS[sign]
+    if lord == planet: return "own"
+    fr = NATURAL_FRIENDS[planet]
+    if lord in fr["friend"]: return "friend"
+    if lord in fr["enemy"]: return "enemy"
+    return "neutral"
+
+
+def sign_occupants(chart):
+    """{sign: [planets sorted by degree desc]}. Degree absent in D9 → insertion order."""
+    out = {}
+    for p, info in chart["planets"].items():
+        out.setdefault(info["sign"], []).append((p, info.get("degree", 0)))
+    return {s: [p for p, _ in sorted(plist, key=lambda x: x[1], reverse=True)] for s, plist in out.items()}
+
+
+def build_aspect_matrix(chart, karaka_lookup):
+    """Per sign: type, occupants, karakas in those occupants, outgoing/incoming/mutual aspects."""
+    occ = sign_occupants(chart)
+    out = {}
+    for s in SIGNS:
+        ps = occ.get(s, [])
+        aspects_to = jaimini_aspects_from(s)
+        aspected_by = jaimini_aspects_to(s)
+        mutual = sorted(set(aspects_to) & set(aspected_by))
+        out[s] = {
+            "sign_type": SIGN_TYPE[s],
+            "occupants": ps,
+            "occupant_karakas": [karaka_lookup[p] for p in ps if p in karaka_lookup],
+            "aspects_to": aspects_to,
+            "aspected_by": aspected_by,
+            "mutual_with": mutual,
+        }
+    return out
+
+
+def per_karaka_facts(karakas_list, chart, lagna_sign, karaka_lookup):
+    """For each Karaka, varga-specific placement facts: sign, sign_type, house from lagna,
+    cooccupants (with dominant flag), dignity, 3rd-from-Karaka and 6th-from-Karaka occupants,
+    full outgoing/incoming Jaimini Drishti, and mutual aspect signs."""
+    occ = sign_occupants(chart)
+    lagna_idx = sign_idx(lagna_sign)
+    facts = []
+    for k in karakas_list:
+        planet = k["planet"]
+        info = chart["planets"].get(planet)
+        if not info:
+            facts.append({"karaka": k["abbr"], "planet": planet, "missing_in_varga": True})
+            continue
+        sign = info["sign"]
+        # Cooccupants — exclude self, mark highest-degree as dominant
+        cooc_planets = occ.get(sign, [])
+        cooc = []
+        if len(cooc_planets) > 1:
+            for p_name in cooc_planets:
+                p_info = chart["planets"][p_name]
+                cooc.append({
+                    "planet": p_name,
+                    "degree": p_info.get("degree"),
+                    "karaka_role": karaka_lookup.get(p_name),
+                    "is_self": p_name == planet,
+                })
+            if cooc[0].get("degree") is not None:
+                cooc.sort(key=lambda x: x["degree"], reverse=True)
+                cooc[0]["dominant"] = True
+        third_sign = sign_at_offset(sign, 2)
+        sixth_sign = sign_at_offset(sign, 5)
+        third_planets = [p for p in occ.get(third_sign, []) if p != planet]
+        sixth_planets = [p for p in occ.get(sixth_sign, []) if p != planet]
+        facts.append({
+            "karaka": k["abbr"],
+            "planet": planet,
+            "sign": sign,
+            "sign_type": SIGN_TYPE[sign],
+            "house_from_lagna": ((sign_idx(sign) - lagna_idx) % 12) + 1,
+            "dignity": naisargika_dignity(planet, sign),
+            "cooccupants": cooc,
+            "aspects_to": jaimini_aspects_from(sign),
+            "aspected_by": jaimini_aspects_to(sign),
+            "mutual_with": jaimini_mutual_with(sign),
+            "third_from_karaka": {"sign": third_sign, "planets": third_planets,
+                                  "interpretation_hint": "effort/initiative toward Karaka themes"},
+            "sixth_from_karaka": {"sign": sixth_sign, "planets": sixth_planets,
+                                  "interpretation_hint": "obstacles/service conditions"},
+        })
+    return facts
+
+
+def per_arudha_facts(arudhas, chart, karaka_lookup, include_argala=True):
+    """For each Arudha (D1-derived sign), facts within this varga's chart."""
+    occ = sign_occupants(chart)
+    out = {}
+    for ar, info in arudhas.items():
+        ar_sign = info.get("sign")
+        if not ar_sign:
+            out[ar] = {"sign": None, "note": "Arudha could not be computed"}
+            continue
+        aspecting = jaimini_aspects_to(ar_sign)
+        aspecting_with = []
+        for s in aspecting:
+            ps = occ.get(s, [])
+            aspecting_with.append({
+                "sign": s, "planets": ps,
+                "karakas_present": [karaka_lookup[p] for p in ps if p in karaka_lookup],
+                "quality": quality_tag(ps),
+            })
+        entry = {
+            "sign": ar_sign,
+            "planets_in_this_varga": occ.get(ar_sign, []),
+            "occupant_karakas": [karaka_lookup[p] for p in occ.get(ar_sign, []) if p in karaka_lookup],
+            "aspects_to": jaimini_aspects_from(ar_sign),
+            "aspected_by": aspecting,
+            "aspecting_signs_with_planets": aspecting_with,
+        }
+        if include_argala:
+            entry["argala"] = compute_argala_on(ar_sign, chart)
+        out[ar] = entry
+    return out
+
+
+def karakamsha_house_pack(karakamsha_lagna_sign, chart, karaka_lookup):
+    occ = sign_occupants(chart)
+    km_idx = sign_idx(karakamsha_lagna_sign)
+    notable = [1, 2, 5, 7, 9, 10]
+    houses = []
+    for h in notable:
+        s = SIGNS[(km_idx + h - 1) % 12]
+        ps = occ.get(s, [])
+        houses.append({
+            "house": h,
+            "sign": s,
+            "planets": ps,
+            "karakas_present": [karaka_lookup[p] for p in ps if p in karaka_lookup],
+        })
+    aspecting = jaimini_aspects_to(karakamsha_lagna_sign)
+    aspecting_with = []
+    for s in aspecting:
+        ps = occ.get(s, [])
+        tags = [karaka_lookup[p] for p in ps if p in karaka_lookup]
+        aspecting_with.append({
+            "sign": s, "planets": ps, "karakas_present": tags,
+            "contains_AK": "AK" in tags, "contains_AmK": "AmK" in tags,
+        })
+    return {
+        "karakamsha_lagna": karakamsha_lagna_sign,
+        "planets_in_karakamsha": occ.get(karakamsha_lagna_sign, []),
+        "notable_houses_from_karakamsha": houses,
+        "aspecting_signs": aspecting_with,
+    }
+
+
+def swamsha_facts_block(swamsha_sign, d9_chart, ak_planet, karaka_lookup):
+    """Swamsha analysis is inherently D9 (Swamsha = AK's D9 sign)."""
+    occ = sign_occupants(d9_chart)
+    aspecting = jaimini_aspects_to(swamsha_sign)
+    aspecting_with = []
+    for s in aspecting:
+        ps = occ.get(s, [])
+        tags = [karaka_lookup[p] for p in ps if p in karaka_lookup]
+        aspecting_with.append({
+            "sign": s, "planets": ps, "karakas_present": tags,
+            "contains_AK": "AK" in tags,
+        })
+    ak_d9_sign = d9_chart["planets"].get(ak_planet, {}).get("sign")
+    ak_aspects_swamsha = (swamsha_sign in jaimini_aspects_from(ak_d9_sign)) if ak_d9_sign else False
+    return {
+        "swamsha_sign": swamsha_sign,
+        "planets_in_swamsha_d9": occ.get(swamsha_sign, []),
+        "aspecting_signs": aspecting_with,
+        "ak_d9_sign": ak_d9_sign,
+        "ak_aspects_swamsha_d9": ak_aspects_swamsha,
+    }
+
+
+def ak_dignity_block(ak_karaka, d1, d9, planetary_war, planet_flags):
+    """Algorithmic AK net-strength score — LLM may refine but baseline is rule-based."""
+    p = ak_karaka["planet"]
+    d1_sign = d1["planets"][p]["sign"]
+    d1_dignity = naisargika_dignity(p, d1_sign)
+    d9_sign = d9["planets"].get(p, {}).get("sign")
+    d9_dignity = naisargika_dignity(p, d9_sign) if d9_sign else None
+    # PW: only formal war (gap < 1°), and AK was defeated
+    war_status = next((w for w in planetary_war
+                       if p in w.get("warring", []) and not w.get("close_contention")), None)
+    war_defeated = bool(war_status and war_status.get("defeated") == p)
+    flags = planet_flags.get(p, [])
+    flag_tags = {f["tag"] for f in flags}
+    weak = (1 if d1_dignity in {"debilitated","enemy"} else 0) \
+         + (1 if d9_dignity in {"debilitated","enemy"} else 0) \
+         + (1 if war_defeated else 0) \
+         + (1 if flag_tags & {"MB","Gd"} else 0)
+    strong = (1 if d1_dignity in {"exalted","own"} else 0) \
+           + (1 if d9_dignity in {"exalted","own"} else 0) \
+           + (1 if flag_tags & {"Vo","PN","PB","Ex"} else 0)
+    if weak >= 2 and strong == 0:
+        score = "weak"
+    elif strong >= 2 and weak == 0:
+        score = "strong"
+    else:
+        score = "moderate"
+    return {
+        "ak_planet": p,
+        "ak_d1_sign": d1_sign,
+        "ak_d1_dignity": d1_dignity,
+        "ak_d9_sign": d9_sign,
+        "ak_d9_dignity": d9_dignity,
+        "ak_planetary_war_defeated": war_defeated,
+        "ak_war_detail": war_status,
+        "ak_degree_flags": sorted(flag_tags),
+        "weak_signal_count": weak,
+        "strong_signal_count": strong,
+        "algorithmic_net_strength": score,
+        "note": "LLM may refine this judgement; this is a baseline score from rule-based signals.",
+    }
+
+
+def varga_analysis(chart, karakas_list, lagna_sign, karaka_lookup, karakamsha_sign,
+                   arudhas, include_argala_in_arudhas=True):
+    return {
+        "lagna": lagna_sign,
+        "aspect_matrix": build_aspect_matrix(chart, karaka_lookup),
+        "per_karaka": per_karaka_facts(karakas_list, chart, lagna_sign, karaka_lookup),
+        "per_arudha": per_arudha_facts(arudhas, chart, karaka_lookup, include_argala=include_argala_in_arudhas),
+        "karakamsha_houses": karakamsha_house_pack(karakamsha_sign, chart, karaka_lookup),
+    }
 
 
 def detect_combust(d1):
@@ -558,6 +853,18 @@ def main():
     else:
         md_cur, ad_cur = None, None
 
+    # Analysis matrices — precomputed per varga so Phase 5 subagents do interpretation, not geometry
+    karaka_lookup = {k["planet"]: k["abbr"] for k in karakas}
+    d1_analysis = varga_analysis(d1, karakas, d1["lagna"]["sign"], karaka_lookup,
+                                  karakamsha_lagna, arudhas, include_argala_in_arudhas=True)
+    # D9 has no degrees in the input → cooccupant degree ranking is best-effort; argala not D9-conventional
+    d9_lagna_sign = d9["lagna"]["sign"]
+    d9_analysis = varga_analysis(d9, karakas, d9_lagna_sign, karaka_lookup,
+                                  karakamsha_lagna, arudhas, include_argala_in_arudhas=False)
+    d9_analysis["swamsha_facts"] = swamsha_facts_block(swamsha["sign"], d9, ak["planet"], karaka_lookup)
+
+    ak_dignity = ak_dignity_block(ak, d1, d9, wars, planet_flags)
+
     out = {
         "input_echo": {
             "lagna": {"sign": d1["lagna"]["sign"], "degree": d1["lagna"]["degree"], "degree_str": fmt_deg(d1["lagna"]["degree"]), "lagna_type": SIGN_TYPE[d1["lagna"]["sign"]]},
@@ -588,7 +895,12 @@ def main():
             "current_antardasha": ad_cur,
         },
         "planet_flags": planet_flags,
+        "d1_chart": d1,
         "d9_chart": d9,
+        # Precomputed analysis matrices — eliminate Phase 5 chart-geometry tokens
+        "d1_analysis": d1_analysis,
+        "d9_analysis": d9_analysis,
+        "ak_dignity": ak_dignity,
     }
     print(json.dumps(out, indent=2, default=str))
 
