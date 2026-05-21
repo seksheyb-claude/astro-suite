@@ -17,18 +17,22 @@ description: >
 This skill handles the complete BNN reading workflow:
 1. Accept chart data from the user (no computation — user provides the chart)
 2. Display D1 + D9 in structured format for verification
-3. Collect the question
-4. Execute the full BNN analysis methodology
+3. Collect the question and classify it
+4. Compute the **factbase** via `scripts/bnn_factbase.py` (aspects, degree flags, dignity, Vargottama, Vimshottari Dasha)
+5. Dispatch parallel **Wave 2** subagents (`bnn-d1-analyst`, `bnn-d9-analyst`, `bnn-dasha-analyst`) — one per Karaka × chart
+6. Synthesize all agent outputs into a composite reading
 
 **Core BNN principle:** The Sign (Rasi) dictates the field of expression. The Planet dictates the event or actor. Everything is read relative to the natural Karaka planet — not from the Lagna. Lagna is secondary context only.
+
+**Architecture:** Mechanical computation lives in the Python factbase script (zero tokens, deterministic). Interpretive A–F lives in three Sonnet subagents fired in parallel. Composite synthesis stays in this main-thread skill.
 
 **Reference files — load when needed:**
 | File | Load When |
 |------|-----------|
-| `references/methodology.md` | Before every reading — full BNN analysis framework |
-| `references/karaka-tables.md` | When identifying Karakas, sign fields, natural relationships |
-| `references/degree-flags.md` | When checking Mrityu Bhaga, Pushkara, Gandanta, Sandhi, Planetary War, combustion |
-| `references/aspects.md` | When computing Graha Drishti aspects, orbs, mutual aspects |
+| `references/methodology.md` | During Phase 3 classification and Phase 4 synthesis |
+| `references/karaka-tables.md` | During Phase 3 to pick Karakas; during synthesis |
+| `references/degree-flags.md` | Read by the factbase script — main thread does not load it inline |
+| `references/aspects.md` | Read by the factbase script — main thread does not load it inline |
 
 ---
 
@@ -193,32 +197,99 @@ State classification in one line before beginning:
 
 ---
 
-## PHASE 4 — Analysis
+## PHASE 3.5 — Orchestration *(Mandatory — do not skip)*
 
-Load `references/methodology.md` and execute the full BNN methodology without skipping steps.
+After classification, this phase runs the factbase computation and dispatches the Wave 2 interpretive agents. The main thread does NOT execute Steps A–F inline.
 
-The methodology covers:
+### Step 1 — Build chart JSON
 
-**Section 1 — Reference tables** (load `references/karaka-tables.md`):
-- 1A: Natural Karaka table — 9 planets with primary and secondary significations
-- 1B: Sign field table — 12 signs with domain definitions
-- 1C: Natural planet relationships — friendship/neutral/enemy for all 9 planets
-- 1D: Degree and strength flags — combustion, Gandanta, Mrityu Bhaga, Pushkara, Sandhi, Planetary War (load `references/degree-flags.md`)
-- 1E: Parashari aspects in BNN — aspect rules, orb framework, mutual aspects, empty sign rule (load `references/aspects.md`)
+Parse the user-confirmed chart into the schema the factbase script expects:
 
-**Section 2 — BNN Analysis Steps A–F** (relative to the Karaka, not Lagna):
-- Step A: Karaka sign field + dignity + retrograde + degree flags + aspects received
-- Step B: Conjunctions in Karaka's sign — signification, relationship, degree flags
-- Step C: Flow positions (2nd/12th) — occupants + aspects received + degree flags
-- Step D: Trine support (5th/9th) — occupants + aspects received + degree flags
-- Step E: Growth positions (3rd/11th) — occupants + aspects received + degree flags
-- Step F: Opposition (7th) — occupants + aspects received + degree flags + mutual aspect check
+```json
+{
+  "d1": {
+    "lagna": {"sign": "<Sign>", "degree": <float|null>},
+    "planets": {
+      "Sun":     {"sign": "<Sign>", "longitude_in_sign": <float|null>, "retrograde": <bool>},
+      "Moon":    {"sign": "<Sign>", "longitude_in_sign": <float|null>, "retrograde": <bool>},
+      "Mars":    {...}, "Mercury": {...}, "Jupiter": {...},
+      "Venus":   {...}, "Saturn":  {...}, "Rahu":    {...}, "Ketu": {...}
+    }
+  },
+  "d9": {
+    "lagna": {"sign": "<Sign>"},
+    "planets": {
+      "Sun": {"sign": "<Sign>"},
+      ...  // omit longitude_in_sign if user did not provide D9 degrees
+    }
+  },
+  "dob": {"datetime": "<ISO 8601 with tz>", "horizon_years": 50}  // OPTIONAL
+}
+```
 
-**Section 3 — D9 BNN Analysis**: Full Steps A–F within D9; Vargottama flag; D9 confirmation/contradiction logic
+Rules:
+- `longitude_in_sign` is the degree within the sign (0–30). Omit or set to `null` when the user gave only a sign.
+- Include `dob.datetime` only when the user supplied DOB+time+tz AND did not provide a current Dasha balance. Otherwise omit; pass through `dasha: {...}` if the user gave a current MD/AD instead.
+- If D9 was skipped (user said "Skip D9"), omit the `d9` block entirely.
 
-**Section 4 — Dasha Timing**: Mahadasha/Antardasha Karaka relationship + degree flags on Dasha lord + BNN position of Dasha lord
+### Step 2 — Build the dispatch list and Karaka set
 
-**Section 5 — Execution Sequence**: D1 → D9 → Reverse (yes/no only) → Composite (10-level priority) → Confidence level
+From the Phase 3 classification, derive the Wave 2 dispatch list:
+
+| Question type | Wave 2 agents to fire | Karaka set |
+|---|---|---|
+| Specific Karaka | `bnn-d1-analyst(primary)`, `bnn-d9-analyst(primary)`, `bnn-dasha-analyst` | primary |
+| Dasha question | `bnn-d1-analyst(primary)`, `bnn-d9-analyst(primary)`, `bnn-dasha-analyst` | primary |
+| Single domain | + `bnn-d1-analyst(secondary)`, `bnn-d9-analyst(secondary)` | primary, secondary |
+| Yes/No (binary) | `bnn-d1/d9-analyst(primary)` + `bnn-d1/d9-analyst(reverse)` + `bnn-dasha-analyst` | primary, reverse |
+| Full reading | 5 Karakas × `{bnn-d1-analyst, bnn-d9-analyst}` + `bnn-dasha-analyst` (11 agents) | Sun, Moon, Jupiter/Venus, Saturn, Mars |
+
+If D9 was skipped, omit all `bnn-d9-analyst` invocations and add the note "D9 not provided — soul-level layer omitted" to the final reading.
+
+The **Karaka set** is the comma-separated list of distinct Karaka planets across the dispatch list. The current Mahadasha/Antardasha lords are added automatically by the script — do not list them yourself.
+
+### Step 3 — Run the factbase script
+
+Invoke via Bash, passing the Karaka set so the script builds dossiers only for the planets in play:
+
+```bash
+echo '<the chart JSON from Step 1>' | python3 plugins/jyotish-suite/skills/bnn-astrology/scripts/bnn_factbase.py --karakas '<comma-separated Karaka set>'
+```
+
+Capture stdout as `FACTBASE_JSON`. On non-zero exit, halt and surface the stderr message — do NOT proceed (conduct rule 12). The factbase contains, per Karaka, a fully pre-resolved **dossier**: all 8 BNN positions with sign, field, sign lord, occupants (relationship + dignity + flags + retrograde + significations), aspectors (aspect type + relationship + orb + flags), and the empty-flag. Agents interpret this; they never recompute it.
+
+### Step 4 — Dispatch in a SINGLE Task batch
+
+Fire all Wave 2 agents in one assistant message with multiple Task tool calls in parallel. Each call carries:
+
+- `KARAKA: <PlanetName>` (or `PRIMARY_KARAKA` + `SECONDARY_KARAKA` for the dasha analyst)
+- `QUESTION_CONTEXT: <user question + Karaka role + timeframe>`
+- `FACTBASE_JSON: <stdout from the script>`
+
+Each agent reads its dossier from `FACTBASE_JSON` and returns a Markdown block matching its schema (see `agents/bnn-d1-analyst.md`, `agents/bnn-d9-analyst.md`, `agents/bnn-dasha-analyst.md`).
+
+---
+
+## PHASE 4 — Composite Synthesis
+
+Once all Wave 2 agents return, synthesize in this exact order using `references/methodology.md` Section 5 priority table:
+
+1. **Read every agent block.** Note each `KARAKA_DIGNITY`, `KARAKA_FLAGS`, `D9_VERDICT`, `VARGOTTAMA`, `MD_RELATIONSHIP_TO_PRIMARY`, `NEXT_FAVORABLE_MD_LORD`.
+2. **Apply the 10-level priority sort** (methodology.md Section 5, Step 5):
+   1. Dasha activation (from `bnn-dasha-analyst`)
+   2. Primary Karaka's sign, dignity, flags in D1
+   3. Aspects received by Karaka's sign — tight friendly/enemy
+   4. Conjunctions in Karaka's sign
+   5. 2nd and 12th flow
+   6. 5th and 9th trine
+   7. D9 confirmation — Vargottama, soul-level
+   8. 3rd and 11th growth
+   9. 7th opposition
+   10. Mutual aspects within 3°
+3. **D1↔D9 contradiction check.** For each Karaka analyzed: if `D9_VERDICT: contradicts` → state the practical meaning of the divergence. If `confirms` → weight heavily. If `partial` → note it.
+4. **Reverse Karaka comparison (Y/N only).** Compare primary-Karaka strength vs. reverse-Karaka strength. Net direction calibrates confidence.
+5. **Confidence verdict.** Emit `Strong`, `Moderate`, or `Unclear` based on convergence across D1, D9, trine, Dasha, and aspect quality.
+6. **Deliver the reading to the user.** Structured, formal, BNN terminology. Cite which agent's block supports each claim. End with the confidence line and (where applicable) the `NEXT_FAVORABLE_MD_LORD` window.
 
 ---
 
@@ -235,3 +306,5 @@ The methodology covers:
 9. **Apply degree flags to every planet encountered** — Karaka, conjuncts, flow positions, trine positions, growth positions, opposition, aspecting planets — none are exempt
 10. **Tone** — analytical, structured, formal; use BNN terminology (Karaka, flow position, trine support, sign field, Naisargika significator); define terms on first use; no fatalism, no sensationalism
 11. **Cross-check recommendation** — Jagannatha Hora (free, Lahiri ayanamsha) or Astro-Seek Vedic for chart verification
+12. **Never recompute factbase facts in the main thread** — aspects, degree flags, dignity, Vargottama, and Vimshottari Dasha come from `scripts/bnn_factbase.py`. The script is the canonical implementation. If the script fails or its output looks wrong, halt and surface the error — do NOT fall back to inline LLM computation of these facts
+13. **Wave 2 fanout discipline** — always dispatch Wave 2 agents in a SINGLE assistant message with multiple parallel Task calls. Never run them serially. Never run the A–F methodology inline in the main thread

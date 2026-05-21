@@ -8,8 +8,8 @@ All positions counted by sign from the Karaka — never from Lagna.
 ## SECTION 1 — Reference Tables
 
 Load `references/karaka-tables.md` for Sections 1A, 1B, 1C.
-Load `references/degree-flags.md` for Section 1D.
-Load `references/aspects.md` for Section 1E.
+
+Section 1D (degree flags) and Section 1E (Parashari aspects) are computed by `scripts/bnn_factbase.py` — Wave 2 agents read those facts from `FACTBASE_JSON`, not from these reference files. The reference files remain the human-readable source of truth; the script's tables must match them. If you spot a discrepancy between the script and the reference, the reference wins and the script must be fixed.
 
 ---
 
@@ -176,19 +176,20 @@ BNN structural readings activate through Vimshottari Dasha.
 
 Every reading in this exact order. Do not skip or reorder.
 
-**Step 1 — Question Classification**
+**Step 1 — Question Classification** *(main thread)*
 State primary Karaka(s), reading type, in one line.
 
-**Step 2 — D1 BNN Analysis**
-Execute Section 2 Steps A–F for identified Karaka(s) using D1 data.
+**Step 2 — Factbase Computation** *(Bash, zero tokens)*
+Run `scripts/bnn_factbase.py` against the parsed chart JSON. Capture stdout. Halt on non-zero exit.
 
-**Step 3 — D9 BNN Analysis**
-Execute Section 3 (full Steps A–F within D9) for same Karaka(s).
+**Step 3 — Wave 2 Fanout** *(parallel Sonnet subagents)*
+Dispatch in a single Task batch:
+- `bnn-d1-analyst` per primary (and secondary, if applicable) Karaka — executes Section 2 Steps A–F in D1
+- `bnn-d9-analyst` per primary (and secondary, if applicable) Karaka — executes Section 2 Steps A–F in D9 plus Section 3 D9-specific rules
+- `bnn-dasha-analyst` — Section 4 Dasha timing
+- For Yes/No questions: also dispatch `bnn-d1-analyst` + `bnn-d9-analyst` against the **reverse Karaka** in the same batch. Reverse-Karaka outputs are compared to forward-Karaka outputs during Step 4 to calibrate confidence direction.
 
-**Step 4 — Reverse Question Analysis** *(Yes/No only)*
-Reverse the question. Identify Karaka for the reversed context. Repeat Steps A–F for D1 and D9. Compare signature strength to forward analysis to calibrate confidence direction.
-
-**Step 5 — Composite Reading**
+**Step 4 — Composite Reading** *(main thread)*
 
 Priority order:
 
