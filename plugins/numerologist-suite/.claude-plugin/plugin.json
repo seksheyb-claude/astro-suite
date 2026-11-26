@@ -1,0 +1,12 @@
+{
+  "name": "numerologist-suite",
+  "version": "1.0.0",
+  "description": "Numerology toolkit for Claude Code. Starts with the Lo Shu grid: Mulank, Bhagyank, missing and repeated numbers, arrows and planes, and Kua number, computed by script and interpreted as a structured reading.",
+  "author": {
+    "name": "Sekshey"
+  },
+  "homepage": "https://github.com/seksheyb/jyotish-suite-claude-plugin",
+  "repository": "https://github.com/seksheyb/jyotish-suite-claude-plugin",
+  "license": "MIT",
+  "keywords": ["numerology", "lo-shu", "loshu-grid", "mulank", "bhagyank", "kua", "vedic-numerology"]
+}

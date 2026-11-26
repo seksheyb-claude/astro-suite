@@ -1,10 +1,15 @@
-# Sekshey's Jyotish Suite — Claude Code Marketplace
+# Astro Suite — Claude Code Marketplace
 
-A curated marketplace distributing **Jyotish Suite**: a six-system Vedic astrology toolkit for Claude Code.
+**Astro Suite** is a curated marketplace of astrology and numerology plugins for Claude Code. It ships two plugins:
 
-## What's inside
+| Plugin               | What it is                                                              |
+| -------------------- | ----------------------------------------------------------------------- |
+| `jyotish-suite`      | Six-system Vedic astrology toolkit (below)                              |
+| `numerologist-suite` | Numerology toolkit — starts with the Lo Shu grid (`/lo-shu`)            |
 
-One plugin — `jyotish-suite` — bundling six rigorous astrology systems, each as a skill with its own slash command:
+## Jyotish Suite
+
+`jyotish-suite` bundles six rigorous astrology systems, each as a skill with its own slash command:
 
 | Slash command       | System                              | Use it for                                                                 |
 | ------------------- | ----------------------------------- | -------------------------------------------------------------------------- |
@@ -17,7 +22,17 @@ One plugin — `jyotish-suite` — bundling six rigorous astrology systems, each
 
 Each skill is also auto-triggered by its skill description, so you can use either the slash command or natural language.
 
-## Architecture
+## Numerologist Suite
+
+`numerologist-suite` holds numerology skills. Today it has one:
+
+| Slash command | System                         | Use it for                                                                                   |
+| ------------- | ------------------------------ | -------------------------------------------------------------------------------------------- |
+| `/lo-shu`     | Lo Shu grid (Vedic numerology) | Grid from a DOB: Mulank, Bhagyank, missing/repeated numbers, arrows and planes, Kua number  |
+
+The digit arithmetic is done by a dependency-free Python script; the model only interprets.
+
+## Jyotish Suite architecture
 
 Every skill is a **wave orchestrator**, not a monolithic prompt. A reading runs in stages:
 
@@ -33,19 +48,23 @@ The split means the model interprets facts it never has to compute — so the nu
 ```bash
 # In Claude Code
 /plugin marketplace add seksheyb/jyotish-suite-claude-plugin
-/plugin install jyotish-suite@sekshey-jyotish
+/plugin install jyotish-suite@astro-suite
+/plugin install numerologist-suite@astro-suite
 ```
 
 To test locally before publishing:
 
 ```bash
 /plugin marketplace add /path/to/jyotish-suite-claude-plugin
-/plugin install jyotish-suite@sekshey-jyotish
+/plugin install jyotish-suite@astro-suite
+/plugin install numerologist-suite@astro-suite
 ```
 
 ## Requirements
 
-The compute layer uses [`pyswisseph`](https://pypi.org/project/pyswisseph/) and `pytz` for ephemeris math. These are needed whenever a chart is **computed from birth data** (all six systems support this), and always for the two KP systems:
+`numerologist-suite` needs only Python 3 (standard library).
+
+For `jyotish-suite`, the compute layer uses [`pyswisseph`](https://pypi.org/project/pyswisseph/) and `pytz` for ephemeris math. These are needed whenever a chart is **computed from birth data** (all six systems support this), and always for the two KP systems:
 
 ```bash
 pip install pyswisseph pytz
@@ -58,14 +77,15 @@ If you hit `ModuleNotFoundError: No module named 'swisseph'`, that is the cause 
 ## Update
 
 ```bash
-/plugin marketplace update sekshey-jyotish
+/plugin marketplace update astro-suite
 ```
 
 ## Uninstall
 
 ```bash
-/plugin uninstall jyotish-suite@sekshey-jyotish
-/plugin marketplace remove sekshey-jyotish
+/plugin uninstall jyotish-suite@astro-suite
+/plugin uninstall numerologist-suite@astro-suite
+/plugin marketplace remove astro-suite
 ```
 
 ## Repository structure
@@ -76,8 +96,8 @@ If you hit `ModuleNotFoundError: No module named 'swisseph'`, that is the cause 
 │   └── marketplace.json          # Marketplace catalog
 ├── plugins/
 │   └── jyotish-suite/
-│       ├── .claude-plugin/
-│       │   └── plugin.json       # Plugin manifest
+│   │   ├── .claude-plugin/
+│   │   │   └── plugin.json       # Plugin manifest
 │       ├── skills/               # Six wave-orchestrator SKILL.md files + references
 │       ├── commands/             # Six slash-command definitions
 │       ├── agents/               # Shared subagents: chart-calculator, chart-verifier,
@@ -86,7 +106,11 @@ If you hit `ModuleNotFoundError: No module named 'swisseph'`, that is the cause 
 │       │                         #   (transits, fruitful-window, upaay-check)
 │       ├── lib/                  # Shared compute layer: jyotish_primitives,
 │       │                         #   ephemeris, chart_io
-│       └── tests/                # Golden-chart regression harness + per-school tests
+│   │   └── tests/                # Golden-chart regression harness + per-school tests
+│   └── numerologist-suite/
+│       ├── .claude-plugin/plugin.json
+│       ├── skills/lo-shu-grid-reading/   # SKILL.md + scripts/loshu.py + references/
+│       └── commands/lo-shu.md
 └── README.md                     # This file
 ```
 

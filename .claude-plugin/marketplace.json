@@ -1,12 +1,12 @@
 {
-  "name": "sekshey-jyotish",
+  "name": "astro-suite",
   "owner": {
     "name": "Sekshey",
     "url": "https://github.com/seksheyb"
   },
   "metadata": {
-    "description": "Jyotish suite for Claude Code: classical Vedic, BNN (Brighu Nadi), Jaimini, Lal Kitab, KP natal, and KP horary — each system as a rigorously-scripted skill with its own slash command.",
-    "version": "2.2.0"
+    "description": "Astro Suite — astrology and numerology plugins for Claude Code. Jyotish Suite (six Vedic astrology systems, each a methodology-locked skill with its own slash command) and Numerologist Suite (Lo Shu grid and more).",
+    "version": "3.0.0"
   },
   "plugins": [
     {
@@ -32,6 +32,29 @@
         "bnn",
         "nadi",
         "horary"
+      ]
+    },
+    {
+      "name": "numerologist-suite",
+      "source": "./plugins/numerologist-suite",
+      "description": "Numerology toolkit: /lo-shu builds and interprets a Lo Shu grid (Mulank, Bhagyank, missing and repeated numbers, arrows and planes, Kua) from a date of birth.",
+      "version": "1.0.0",
+      "author": {
+        "name": "Sekshey",
+        "url": "https://github.com/seksheyb"
+      },
+      "homepage": "https://github.com/seksheyb/jyotish-suite-claude-plugin",
+      "repository": "https://github.com/seksheyb/jyotish-suite-claude-plugin",
+      "license": "MIT",
+      "category": "productivity",
+      "keywords": [
+        "numerology",
+        "lo-shu",
+        "loshu-grid",
+        "mulank",
+        "bhagyank",
+        "kua",
+        "vedic-numerology"
       ]
     }
   ]

@@ -1,8 +1,8 @@
 {
   "marketplace": {
-    "name": "Claude Plugins Marketplace",
-    "description": "Community-built plugins for Claude Code",
-    "version": "2.2.0"
+    "name": "Astro Suite",
+    "description": "Astrology and numerology plugins for Claude Code",
+    "version": "3.0.0"
   },
   "plugins": [
     {
@@ -20,7 +20,20 @@
       "homepage": "https://github.com/seksheyb/jyotish-suite-claude-plugin",
       "license": "MIT",
       "category": "Productivity",
-      "tags": ["vedic", "jyotish", "parashari", "bnn", "brighu-nadi", "jaimini", "lal-kitab", "kp-astrology", "horary", "nakshatra", "dasha", "navamsa"],
+      "tags": [
+        "vedic",
+        "jyotish",
+        "parashari",
+        "bnn",
+        "brighu-nadi",
+        "jaimini",
+        "lal-kitab",
+        "kp-astrology",
+        "horary",
+        "nakshatra",
+        "dasha",
+        "navamsa"
+      ],
       "icon": "🔯",
       "commands": [
         {
@@ -60,10 +73,58 @@
           "hint": "[horary number 1-249] [your question]"
         }
       ],
-      "requirements": ["pyswisseph", "pytz"],
-      "installCommand": "/plugin marketplace add seksheyb/jyotish-suite-claude-plugin\n/plugin install jyotish-suite@sekshey-jyotish",
+      "requirements": [
+        "pyswisseph",
+        "pytz"
+      ],
+      "installCommand": "/plugin marketplace add seksheyb/jyotish-suite-claude-plugin\n/plugin install jyotish-suite@astro-suite",
       "publishedAt": "2025-05-04",
-      "stats": { "installs": 1, "stars": 0 }
+      "stats": {
+        "installs": 1,
+        "stars": 0
+      }
+    },
+    {
+      "id": "numerologist-suite",
+      "name": "Numerologist Suite",
+      "slug": "seksheyb/jyotish-suite-claude-plugin",
+      "version": "1.0.0",
+      "description": "A numerology toolkit for Claude Code — starting with the Lo Shu grid: Mulank, Bhagyank, missing and repeated numbers, arrows and planes, and Kua number.",
+      "longDescription": "Builds a Lo Shu grid from a date of birth. It asks for the few details it needs (date format, method, layout, gender for Kua), then a deterministic Python script computes the grid, Mulank, Bhagyank, missing and repeated digits, complete and empty arrows and planes, and the Kua number. The model only interprets those facts, as tendencies and development areas, never as predictions.",
+      "author": {
+        "name": "Sekshey",
+        "url": "https://github.com/seksheyb"
+      },
+      "repository": "https://github.com/seksheyb/jyotish-suite-claude-plugin",
+      "license": "MIT",
+      "category": "Productivity",
+      "tags": [
+        "numerology",
+        "lo-shu",
+        "loshu-grid",
+        "mulank",
+        "bhagyank",
+        "driver-number",
+        "conductor-number",
+        "kua",
+        "arrows-of-pythagoras"
+      ],
+      "icon": "🔢",
+      "commands": [
+        {
+          "command": "/lo-shu",
+          "system": "Lo Shu grid (Vedic numerology)",
+          "description": "Grid from a date of birth: Mulank, Bhagyank, missing and repeated numbers, arrows and planes, Kua",
+          "hint": "[optional — DOB DD-MM-YYYY, gender for Kua, method]"
+        }
+      ],
+      "requirements": [],
+      "installCommand": "/plugin marketplace add seksheyb/jyotish-suite-claude-plugin\n/plugin install numerologist-suite@astro-suite",
+      "publishedAt": "2026-11-26",
+      "stats": {
+        "installs": 0,
+        "stars": 0
+      }
     }
   ]
 }
