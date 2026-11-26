@@ -2,14 +2,14 @@
   "marketplace": {
     "name": "Claude Plugins Marketplace",
     "description": "Community-built plugins for Claude Code",
-    "version": "2.0.0"
+    "version": "2.2.0"
   },
   "plugins": [
     {
       "id": "jyotish-suite",
       "name": "Jyotish Suite",
       "slug": "seksheyb/jyotish-suite-claude-plugin",
-      "version": "2.0.0",
+      "version": "2.2.0",
       "description": "A six-system Vedic astrology toolkit for Claude Code — classical Vedic, BNN (Brighu Nadi), Jaimini, Lal Kitab, and KP natal + horary — each a methodology-locked skill with its own slash command.",
       "longDescription": "One plugin bundling six rigorous Jyotish systems. Every skill is a wave orchestrator: charts are computed from birth data (or parsed from a pasted chart) and verified with you; a deterministic Python baseline computes all arithmetic and table lookups (nakshatras, dashas, degree flags, dignities, significators, aspect maps, Karakas, rin/teva triggers, timing signals); parallel subagents interpret the facts; and a synthesizer weaves the final reading. Because the model interprets facts it never has to calculate, the numbers are exact and reproducible — guarded by a golden-chart regression harness.",
       "author": {
