@@ -6,9 +6,8 @@ description: >
   timing predictions from either birth data (date, time, place — the chart is computed via the
   shared ephemeris layer) or a pre-computed natal KP chart pasted by the user (cuspal positions with
   lord chains, planetary positions, significators, dasha sequence). The skill echoes back the chart,
-  asks conversationally
-  whether the user wants a life reading or event timing (and which area + horizon if event), computes
-  current Ruling Planets with full calculation shown, computes Sookshma dasha (4th level) for the
+  asks whether the user wants a life reading or event timing (and which area + horizon if event), computes
+  current Ruling Planets (calculation shown), computes Sookshma dasha (4th level) for the
   relevant window, and delivers a structured KP reading with cuspal sub-lord analysis, significators,
   and timing window. Always use this skill — never attempt KP natal work without it. Also trigger
   when user says "KP reading", "KP chart analysis", "read my KP chart", "when will I get married —
