@@ -47,7 +47,7 @@ The split means the model interprets facts it never has to compute — so the nu
 
 ```bash
 # In Claude Code
-/plugin marketplace add seksheyb/jyotish-suite-claude-plugin
+/plugin marketplace add seksheyb-claude/astro-suite
 /plugin install jyotish-suite@astro-suite
 /plugin install numerologist-suite@astro-suite
 ```
@@ -55,7 +55,7 @@ The split means the model interprets facts it never has to compute — so the nu
 To test locally before publishing:
 
 ```bash
-/plugin marketplace add /path/to/jyotish-suite-claude-plugin
+/plugin marketplace add /path/to/astro-suite
 /plugin install jyotish-suite@astro-suite
 /plugin install numerologist-suite@astro-suite
 ```
